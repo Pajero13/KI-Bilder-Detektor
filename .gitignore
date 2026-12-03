@@ -22,7 +22,3 @@ logs/
 # Betriebssystem
 .DS_Store
 Thumbs.db
-
-#Ordner mit grossen Dateien
-Bilder/
-Modelle/
