@@ -1,62 +1,81 @@
-import argparse
 import torch
-from engine import lade_modell, erstelle_transform, waehle_bild, waehle_ordner, klassifiziere, klassifiziere_ordner
+from pathlib import Path
+from engine import lade_modell, erstelle_transform, klassifiziere_ordner
 
 MODELL_NAME = "convnext_tiny.in12k_ft_in1k_384"
 NUM_CLASSES = 2
 KLASSEN_NAMEN = {0: "ai", 1: "real"}
-CHECKPOINT_PFAD = r"C:\Users\Andrin\Documents\Maturaarbeit_W11WS16\parktisches_Experiment\Detektor\Modelle\bestes_modell.pt"
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-
-def parse_argumente():
-    parser = argparse.ArgumentParser(description="KI-Bild-Erkennung mit dem Flux-trainierten Modell")
-    parser.add_argument("--bild", default=None, help="Pfad zu einem einzelnen Bild")
-    parser.add_argument("--ordner", default=None, help="Pfad zu einem Ordner mit mehreren Bildern")
-    parser.add_argument("--erwartet", choices=["ai", "real"], default=None,
-                         help="Nur bei --ordner: erwartete Klasse aller Bilder, für Trefferquote")
-    return parser.parse_args()
+# Modell- und Bildordner liegen neben dieser Python-Datei.
+BASIS_ORDNER = Path(__file__).resolve().parent
+MODELLE_ORDNER = BASIS_ORDNER / "Modelle"
+BILDER_ORDNER = BASIS_ORDNER / "Bilder"
+STANDARD_MODELL = "P2_alle_modelle.pt"
 
 
-def verarbeite_einzelbild(model, transform, bild_pfad):
-    klasse, konfidenz = klassifiziere(model, transform, bild_pfad, KLASSEN_NAMEN, DEVICE)
-    print(f"\nBild: {bild_pfad}")
-    print(f"Vorhersage: {klasse}")
-    print(f"Konfidenz: {konfidenz:.2%}")
+def waehle_checkpoint():
+    antworten_ja = ("ja", "j", "yes", "y")
+    antworten_nein = ("nein", "n", "no")
+
+    while True:
+        antwort = input("Standardmässiges Modell laden? (ja/nein): ").strip().lower()
+        if antwort in antworten_ja:
+            checkpoint_pfad = MODELLE_ORDNER / STANDARD_MODELL
+            if not checkpoint_pfad.is_file():
+                raise FileNotFoundError(
+                    f"Das Standardmodell wurde nicht gefunden: {checkpoint_pfad}"
+                )
+            return checkpoint_pfad
+        if antwort in antworten_nein:
+            break
+        print("Bitte mit ja/nein (oder y/n) antworten.")
+
+    modelle = sorted(MODELLE_ORDNER.glob("*.pt"))
+    if not modelle:
+        raise FileNotFoundError(
+            f"Keine .pt-Modelle im Ordner '{MODELLE_ORDNER}' gefunden."
+        )
+
+    print("\nVerfügbare Modelle:")
+    for nummer, modell_pfad in enumerate(modelle, start=1):
+        print(f"{modell_pfad.stem} ({nummer})")
+
+    while True:
+        auswahl = input("Modellnummer eingeben: ").strip()
+        try:
+            nummer = int(auswahl)
+            if 1 <= nummer <= len(modelle):
+                return modelle[nummer - 1]
+        except ValueError:
+            pass
+        print(f"Bitte eine Zahl zwischen 1 und {len(modelle)} eingeben.")
 
 
-def verarbeite_ordner(model, transform, ordner_pfad, erwartet):
-    ergebnisse = klassifiziere_ordner(model, transform, ordner_pfad, KLASSEN_NAMEN, DEVICE)
+def verarbeite_bilder(model, transform, bilder_ordner):
+    if not bilder_ordner.is_dir():
+        raise FileNotFoundError(f"Der Bilderordner wurde nicht gefunden: {bilder_ordner}")
 
-    treffer = 0
+    ergebnisse = klassifiziere_ordner(
+        model, transform, str(bilder_ordner), KLASSEN_NAMEN, DEVICE
+    )
+
+    if not ergebnisse:
+        print(f"Keine unterstützten Bilder im Ordner '{bilder_ordner}' gefunden.")
+        return
+
     for name, klasse, konfidenz in ergebnisse:
-        markierung = ""
-        if erwartet:
-            korrekt = klasse == erwartet
-            treffer += int(korrekt)
-            markierung = " [richtig]" if korrekt else " [FALSCH]"
-        print(f"{name}: {klasse} ({konfidenz:.2%}){markierung}")
+        print(f"{name}: {klasse} ({konfidenz:.2%})")
 
     print(f"\nGesamt: {len(ergebnisse)} Bilder")
-    if erwartet:
-        print(f"Trefferquote: {treffer}/{len(ergebnisse)} ({treffer/len(ergebnisse):.2%})")
 
 
 if __name__ == "__main__":
-    args = parse_argumente()
+    checkpoint_pfad = waehle_checkpoint()
+    print(f"\nLade Modell: {checkpoint_pfad.name}")
 
-    model = lade_modell(MODELL_NAME, CHECKPOINT_PFAD, NUM_CLASSES, DEVICE)
+    model = lade_modell(MODELL_NAME, str(checkpoint_pfad), NUM_CLASSES, DEVICE)
     transform = erstelle_transform(model)
 
-    if args.ordner:
-        verarbeite_ordner(model, transform, args.ordner, args.erwartet)
-    elif args.bild:
-        verarbeite_einzelbild(model, transform, args.bild)
-    else:
-        # Fallback: Dialog für Einzelbild-Auswahl (bisheriges Standardverhalten)
-        bild_pfad = waehle_bild()
-        if not bild_pfad:
-            print("Kein Bild ausgewählt.")
-        else:
-            verarbeite_einzelbild(model, transform, bild_pfad)
+    verarbeite_bilder(model, transform, BILDER_ORDNER)
